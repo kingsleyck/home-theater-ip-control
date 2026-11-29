@@ -3,7 +3,7 @@
 window.THEATER_CONFIG = {
   name: "Theater",
   shutdownTitle: "Shut down the theater?",
-  shutdownHint: "This turns off the projector, Lumagen, receiver, and disc player.",
+  shutdownHint: "This turns off the projector, Lumagen, receiver, disc player, Xbox, and Apple TV.",
   activities: [
     { id: "watch_bluray", label: "Watch Blu-Ray", tile: "Blu-Ray", script: "script.watch_bluray", icon: "disc", deck: "transport" },
     { id: "watch_streaming", label: "Watch Streaming", tile: "Streaming", script: "script.watch_streaming", icon: "tv", deck: "appletv" },

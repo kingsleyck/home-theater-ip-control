@@ -1,6 +1,5 @@
 (function (global) {
-  const registry = global.TheaterSheets || (global.TheaterSheets = {});
-  registry.panasonic = function (ctx) {
+  global.TheaterSheets.panasonic = function (ctx) {
     const disc = ctx.st("bluray");
     ctx.deviceLive.textContent = disc.state || "—";
     const dead = !disc.state || disc.state === "unavailable";
@@ -27,4 +26,4 @@
       </div>`,
     ].join("");
   };
-})(typeof window !== "undefined" ? window : globalThis);
+})(window);

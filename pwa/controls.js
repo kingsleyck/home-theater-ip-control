@@ -110,6 +110,11 @@
       lastTapAt = 0;
     });
     el.addEventListener("click", (e) => {
+      if (e.detail === 0) {
+        if (el.disabled) return;
+        fn(e);
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
     });

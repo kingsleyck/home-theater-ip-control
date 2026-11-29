@@ -27,23 +27,25 @@ describe("static PWA regressions", () => {
     assert.match(manifest.description, /activity control over IP/);
   });
 
-  it("loads controls.js before app.js and cache-busts them together", () => {
+  it("loads controls.js and modules before app.js and cache-busts them together", () => {
     const html = readPwa("index.html");
     const app = readPwa("app.js");
     const css = html.match(/styles\.css\?v=(\d+)/);
     const cfg = html.match(/config\.js\?v=(\d+)/);
     const controls = html.match(/controls\.js\?v=(\d+)/);
+    const ha = html.match(/ha_client\.js\?v=(\d+)/);
+    const contractsJs = html.match(/contracts\.js\?v=(\d+)/);
+    const library = html.match(/app_library\.js\?v=(\d+)/);
+    const sheetsCore = html.match(/sheets_core\.js\?v=(\d+)/);
     const appv = html.match(/app\.js\?v=(\d+)/);
     const contracts = app.match(/contracts\.json\?v=(\d+)/);
     const sheets = [...html.matchAll(/sheets\/[\w-]+\.js\?v=(\d+)/g)];
-    assert.ok(css && cfg && controls && appv && contracts);
-    assert.equal(css[1], cfg[1]);
-    assert.equal(css[1], controls[1]);
-    assert.equal(css[1], appv[1]);
-    assert.equal(css[1], contracts[1]);
-    assert.ok(sheets.length >= 5);
+    assert.ok(css && cfg && controls && ha && contractsJs && library && sheetsCore && appv && contracts);
+    [cfg, controls, ha, contractsJs, library, sheetsCore, appv, contracts].forEach((m) => assert.equal(m[1], css[1]));
+    assert.ok(sheets.length >= 6);
     sheets.forEach((m) => assert.equal(m[1], css[1]));
     assert.ok(html.indexOf("controls.js") < html.indexOf("app.js"));
+    assert.ok(html.indexOf("ha_client.js") < html.indexOf("app.js"));
     assert.ok(html.indexOf("sheets/jvc.js") < html.indexOf("app.js"));
   });
 
@@ -57,6 +59,8 @@ describe("static PWA regressions", () => {
     const html = readPwa("index.html");
     const css = readPwa("styles.css");
     const app = readPwa("app.js");
+    const ha = readPwa("ha_client.js");
+    const contracts = readPwa("contracts.js");
     assert.match(html, /setProperty\("--app-height", "100vh"\)/);
     assert.match(html, /class="pad-stack"/);
     assert.match(html, /class="disc-pad-stack"/);
@@ -64,7 +68,7 @@ describe("static PWA regressions", () => {
     assert.match(css, /height:\s*var\(--app-height/);
     assert.doesNotMatch(css, /html\s*\{[^}]*-webkit-fill-available/);
     assert.match(app, /function scalePadStacks/);
-    assert.match(app, /Math\.min\(1, available \/ need\)/);
+    assert.match(app, /Math\.min\(1, available \/ natural\)/);
     assert.match(app, /stack\.style\.zoom/);
     assert.doesNotMatch(app, /stack\.style\.transform = "scale\(/);
     assert.doesNotMatch(app, /transformOrigin = "center top"/);
@@ -76,12 +80,12 @@ describe("static PWA regressions", () => {
     assert.match(css, /#xbox-deck \.abxy-wrap\s*\{[^}]*padding-top:\s*24px/);
     assert.match(css, /\.pad-stack\s*\{[^}]*gap:\s*28px/);
     assert.match(app, /classList\.toggle\("standalone"/);
-    assert.match(app, /function scheduleReconnect/);
+    assert.match(ha, /function scheduleReconnect/);
     assert.match(app, /visibilitychange/);
     assert.match(app, /let wantLive/);
     assert.match(
-      app,
-      /if \(lumagen !== "on"\) return \[title, "Powering processor"\][\s\S]*if \(jvc === "warming"\) return \[title, "Projector warming"\]/,
+      contracts,
+      /lumagen !== "on"\) return \[title, "Powering processor"\][\s\S]*if \(jvc === "warming"\) return \[title, "Projector warming"\]/,
     );
   });
 
@@ -98,11 +102,11 @@ describe("static PWA regressions", () => {
   });
 
   it("keeps site-specific LAN addresses out of the template", () => {
-    const html = readPwa("index.html");
-    const app = readPwa("app.js");
-    const cfg = readPwa("config.js");
-    assert.doesNotMatch(html + app + cfg, /192\.168\./);
-    assert.doesNotMatch(app, /function defaultHaUrl\(\)[\s\S]{0,200}192\.168/);
+    const bundle = ["index.html", "config.js", "app.js", "ha_client.js", "contracts.js", "app_library.js", "sheets_core.js"]
+      .map((name) => readPwa(name))
+      .join("\n");
+    assert.doesNotMatch(bundle, /192\.168\./);
+    assert.doesNotMatch(readPwa("ha_client.js"), /function defaultHaUrl\(\)[\s\S]{0,200}192\.168/);
   });
 
   it("keeps iOS haptic switches native and tappable, not script-toggled off-screen", () => {

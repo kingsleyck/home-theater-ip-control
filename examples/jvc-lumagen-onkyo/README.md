@@ -17,10 +17,10 @@ This directory contains the sample Home Assistant profile for a JVC projector, L
 | Role | Device | Integration | Source | Device constraints |
 |------|--------|-------------|--------|-------------------|
 | `display` | JVC NZ-series projector | `jvc_projector` or HACS NZ | Core [jvc_projector](https://www.home-assistant.io/integrations/jvc_projector); HACS [mjmcg/jvc_projector_ha](https://github.com/mjmcg/jvc_projector_ha) | Disable Control4 mode. Prefer HACS on NZ500-class. LAN port 20554. |
-| `processor` | Lumagen Radiance Pro | `ha-lumagen` | HACS [jaysoffian/ha-lumagen](https://github.com/jaysoffian/ha-lumagen) | TCP-to-RS-232 bridge (IP2SL / USR-TCP232-class). Typical TCP 4999, 9600 8N1. Single TCP client; after standby the config entry may need reload. Avoid “Lowest” standby. |
+| `processor` | Lumagen Radiance Pro | `ha-lumagen` | HACS [jaysoffian/ha-lumagen](https://github.com/jaysoffian/ha-lumagen) | TCP-to-RS-232 serial bridge (single TCP client, typical TCP 4999, 9600 8N1). Avoid “Lowest” standby. When the serial session drops, the power switch goes `unknown`/`unavailable`; scripts fail fast rather than reloading mid-activity, and `lumagen_silent_automation()` can optionally alert after 15 minutes. |
 | `avr` | Onkyo network receiver | `onkyo` | Core [Onkyo](https://www.home-assistant.io/integrations/onkyo) | Network Standby On. eISCP port 60128. |
 | `xbox` | Xbox Series | `xbox` | Core [Xbox](https://www.home-assistant.io/integrations/xbox) | Remote features on. Sleep / Instant-On, not Energy-saving. Ethernet preferred. OAuth account linking. |
-| `bluray` | Panasonic UB-series | custom UB remote | HACS [albaintor/panasonic_bluray_remote](https://github.com/albaintor/panasonic_bluray_remote) | Full HTTP control requires the community firmware patch. `media_player.turn_on` is a power toggle when HA state is wrong; scripts gate on current state. |
+| `bluray` | Panasonic UB-series | custom UB remote | HACS [albaintor/panasonic_bluray_remote](https://github.com/albaintor/panasonic_bluray_remote) | Full HTTP control requires the community firmware patch. On disc menus or the home screen the player may report `idle` or `paused` rather than `playing`, and `media_player.turn_on` can behave as a power toggle when HA state is stale — scripts gate `turn_on` on `off`/`unavailable`/`unknown` and treat any other state as on. |
 
 Onkyo Setup is absent from the Core integration. `pwa/onkyo_osd.py` sends one whitelisted eISCP OSD command when `local.json` sets `osdHost`.
 
@@ -71,16 +71,17 @@ Entity IDs in the publisher are literals matching this `config.js`.
 
 ## Power-On Sequence
 
-Canonical implementation: `power_on_chain()` then a source function in `publish_activity_scripts.py`. Order is serial.
+Canonical implementation: `header()`, `power_on_chain()`, then a source function in `publish_activity_scripts.py`. Order is serial.
 
-1. Wait until `script.theater_shutdown` is `off` (timeout 5 minutes, continue on timeout).
-2. **Display (`ensure_jvc_on`)** — wait until not `cooling`; `remote.turn_on` if not `on`/`warming`; wait `warming` or `on` (HDMI RX starting; do not wait out laser warmup); select `hdmi1` if needed.
-3. **Processor (`ensure_lumagen_on`)** — if power is `unavailable`/`unknown`, `homeassistant.reload_config_entry` then `switch.turn_on`; retry until `on`; wait for logical input; boot-settle delay (8 s).
-4. **Processor route (`route_lumagen`)** — select physical input name and send remote `[logical, "a"]` until both the select entity and logical sensor match; then `MEMA`.
-5. **AVR (`ensure_onkyo_on`)** — if `unavailable`, reload config entry; `media_player.turn_on`; select GAME source from `profile.json`; select `DIRECT`. Do not abort the activity if the AVR is still catching up; `fail_if` still requires GAME + on at the end.
-6. **Source** — Watch Blu-Ray appends `source_bluray()`; Play Xbox appends `source_xbox()`; Watch Streaming, when the profile has a stream route, appends `source_streaming()`.
-7. **Route again** — `route_lumagen` is repeated after the source so a late HDMI lock cannot leave the last-boot input. Then `ensure_jvc_hdmi1()` retries HDMI 1 if the projector ignored the select during early warmup.
-8. **`fail_if`** — required routing and source power; writes `input_text.theater_last_error` and a persistent notification on failure.
+1. **Header (`header`)** — stop competing published activity scripts (`script.turn_off`), refresh `input_select.theater_activity` options (`input_select.set_options`), select the activity, clear `input_text.theater_last_error`, and dismiss any prior `theater_activity` persistent notification.
+2. **Shutdown wait & Lumagen pre-check (`power_on_chain`)** — wait until `script.theater_shutdown` is `off` (timeout 5 minutes, continue on timeout), then fail fast before powering the projector if `switch.lumagen_radiancepro_power` is neither `on` nor `off`.
+3. **Display (`ensure_jvc_on`)** — wait until not `cooling` (5-minute timeout with explicit `fail_if`); `remote.turn_on` if not `on`/`warming`; wait `warming` or `on` (1-minute timeout with explicit `fail_if`); pause 10 seconds for HDMI only when this run powered the projector on; select `hdmi1` if needed.
+4. **Processor (`ensure_lumagen_on`)** — fail fast if power is neither `on` nor `off`; send a single `switch.turn_on` if not already `on`; wait up to 2 minutes for logical input to go live (`fail_if` before powering the AVR if it never answers); pause 5 seconds for HDMI only when this run powered the processor on.
+5. **Processor route (`route_lumagen`)** — select physical input name and send remote `[logical, "a"]` until both the select entity and logical sensor match; then `MEMA`.
+6. **AVR (`ensure_onkyo_on`)** — if `unavailable`, reload config entry; `media_player.turn_on`; pause 3 seconds only when this run powered the receiver on; select GAME source from `profile.json`; select `DIRECT`. Do not abort the activity if the AVR is still catching up; `fail_if` still requires GAME + on at the end.
+7. **Source** — Watch Blu-Ray appends `source_bluray()`; Play Xbox appends `source_xbox()`; Watch Streaming, when the profile has a stream route, appends `source_streaming()`.
+8. **Route again** — `route_lumagen` is repeated after the source so a late HDMI lock cannot leave the last-boot input. Then `ensure_jvc_hdmi1()` retries HDMI 1 if the projector ignored the select during early warmup.
+9. **Per-device `fail_if` (`route_failures` + active source)** — separate stops for Lumagen input, Lumagen memory, JVC input, Onkyo source, and active source power so the UI banner names the exact device that missed.
 
 Script `mode` is `restart`. Concurrent Watch/Play/Shutdown invocations are not supported.
 
@@ -88,11 +89,11 @@ Video switches at the Lumagen. JVC HDMI 1 and Onkyo GAME stay fixed for both wat
 
 ### Watch Blu-Ray source
 
-`source_bluray()`: Xbox `TurnOff` only when the console is `on`/`playing`/`paused`/`idle`; Panasonic `turn_on` only when `off`/`unavailable`/`unknown`; wait until the disc player is not those states. When the stream route is set, Apple TV `suspend` runs first if the player is on.
+`source_bluray()`: Xbox `TurnOff` only when the console is `on`/`playing`/`paused`/`idle`; Panasonic `turn_on` only when `off`/`unavailable`/`unknown`; wait up to 75 seconds until the disc player is not those states. When the stream route is set, Apple TV `suspend` runs first if the player is on.
 
 ### Play Xbox source
 
-`source_xbox()`: Panasonic `turn_off` when not already off; Xbox `WakeUp` + WoL button + `wake_on_lan.send_magic_packet`; never `Reboot`. Sleep/Instant-On is required. A second `TurnOff` in ConnectedStandby can full-shutdown the console so HA cannot wake it. The script selects Lumagen `Xbox (2)` / `2`. Apple TV stays on the profile stream route, `Xbox (1)` / `1` in this sample. It does not publish a parked-console route. When the stream route is set, Apple TV `suspend` runs first if the player is on.
+`source_xbox()`: Panasonic `turn_off` when not already off; Xbox `WakeUp` + WoL button + `wake_on_lan.send_magic_packet`; never `Reboot`. Sleep/Instant-On is required. A second `TurnOff` in ConnectedStandby can full-shutdown the console so HA cannot wake it. The script selects Lumagen `Xbox (2)` / `2`. Apple TV stays on the profile stream route, `Xbox (1)` / `1` in this sample. When the stream route is set, Apple TV `suspend` runs first if the player is on.
 
 ### Watch Streaming source
 
@@ -102,17 +103,22 @@ PWA tiles for this sample read Blu-Ray, Streaming, and Xbox (`tile`). Helper opt
 
 ## Shutdown Sequence
 
-`THEATER_SHUTDOWN` is the reverse of power-on and skips any step already off.
+`theater_shutdown()` stops any running published activity scripts first, then runs the reverse of power-on and skips any step already off.
 
-1. Set `input_select.theater_activity` to `Idle`. Clear last error. When the stream route is set, Apple TV `suspend` if it is on.
+1. Stop all published activity scripts (`script.turn_off`), set `input_select.theater_activity` to `Idle`, clear last error, and dismiss any prior `theater_activity` notification. When the stream route is set, Apple TV `suspend` if it is on.
 2. Sources: disc `turn_off` if on; Xbox `TurnOff` only if on; short HDMI-drop delay.
 3. AVR `turn_off` if on; wait off; Network Standby settle delay (20 s).
-4. Lumagen `switch.turn_off` if on.
+4. Lumagen `switch.turn_off` whenever power state is not `'off'`, then wait up to 30 seconds for `'off'`.
 5. JVC `remote.turn_off` if `on`/`warming`; wait `standby`/`cooling`/`off`.
+6. Post-shutdown `fail_if` checks surface specific failures if the receiver stayed on, the projector did not leave `on`/`warming`, the Lumagen stayed `on`, or the Lumagen serial session was lost (`unknown`/`unavailable`).
 
-The PWA does not call this script when Idle required checks already pass (projector `off`/`cooling`/`standby`, processor not on, AVR not on).
+The PWA does not call this script when no script is running and Idle `required` and `warn` checks all pass (projector `off`/`cooling`/`standby`, processor `off`, AVR not `on`/`playing`/`paused`/`idle`, and sources off/standby).
 
-JVC cooling must finish before `remote.turn_on`. Lumagen `turn_on` is a no-op while the power switch is `unknown` after a dropped TCP session; reload the config entry first. Onkyo eISCP drops in standby; reload then PWR ON.
+### Optional Lumagen Silent Alert
+
+`publish_activity_scripts.py` also exposes a pure helper `lumagen_silent_automation(notify_service="")` that builds a Home Assistant automation alerting after 15 minutes whenever `switch.lumagen_radiancepro_power` is neither `on` nor `off` (and dismissing the persistent notification once the processor answers again). `main()` does not publish it automatically; adopters can post its returned dict to `/api/config/automation/config/lumagen_silent` with their own `notify` service name if desired.
+
+JVC cooling must finish before `remote.turn_on`. Onkyo eISCP drops in standby; reload then PWR ON. Lumagen serial sessions that drop to `unknown`/`unavailable` are surfaced immediately instead of looping reloads mid-activity.
 
 ## Sequence Modification
 
@@ -130,7 +136,7 @@ JVC cooling must finish before `remote.turn_on`. Lumagen `turn_on` is a no-op wh
 | Xbox wake / WoL | `xbox_wake_steps()`, `profile.json` | Xbox Sleep policy |
 | Xbox sleep policy | `xbox_sleep_if_on()` | Do not send `TurnOff` unless the console is fully on; never `Reboot` |
 | Disc toggle safety | `source_bluray()` / `source_xbox()` | Panasonic `turn_on` only when HA shows off |
-| Retry counts / delays | `retry_until`, `wait`, `delay` calls | Lumagen boot settle (8 s) and Onkyo Network Standby (20 s) |
+| Retry counts / delays | `retry_until`, `wait`, `hdmi_wait`, `delay` calls | Conditional HDMI waits (JVC 10 s, Lumagen 5 s, Onkyo 3 s) and Onkyo Network Standby (20 s) |
 | Hard-coded entity IDs in templates | `ONKYO_ON`, `ensure_*`, `fail_if` | `pwa/config.js` `roles` must match |
 
 ## Component Substitution

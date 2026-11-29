@@ -1,6 +1,5 @@
 (function (global) {
-  const registry = global.TheaterSheets || (global.TheaterSheets = {});
-  registry.lumagen = function (ctx) {
+  global.TheaterSheets.lumagen = function (ctx) {
     const power = ctx.st("processor");
     const input = ctx.st("processorInput");
     const on = power.state === "on";
@@ -31,4 +30,4 @@
       </div>`,
     ].join("");
   };
-})(typeof window !== "undefined" ? window : globalThis);
+})(window);

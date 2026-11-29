@@ -13,7 +13,8 @@
       { "role": "bluray", "not_state": ["off", "unavailable", "unknown"] }
     ],
     "warn": [
-      { "role": "xbox", "state_in": ["off", "unavailable", "standby"] }
+      { "role": "xbox", "state_in": ["off", "unavailable", "standby"] },
+      { "role": "appletv", "state_in": ["off", "unavailable", "standby", "unknown"] }
     ]
   },
   "Play Xbox": {
@@ -30,7 +31,8 @@
       { "role": "xbox", "state_in": ["on", "playing", "paused", "idle"] }
     ],
     "warn": [
-      { "role": "bluray", "state_in": ["off", "unavailable", "unknown", "standby"] }
+      { "role": "bluray", "state_in": ["off", "unavailable", "unknown", "standby"] },
+      { "role": "appletv", "state_in": ["off", "unavailable", "standby", "unknown"] }
     ]
   },
   "Watch Streaming": {
@@ -54,12 +56,13 @@
   "Idle": {
     "required": [
       { "role": "display", "state_in": ["off", "cooling", "standby"] },
-      { "role": "processor", "not_state": ["on"] },
-      { "role": "avr", "not_state": ["on"] }
+      { "role": "processor", "state": "off" },
+      { "role": "avr", "not_state": ["on", "playing", "paused", "idle"] }
     ],
     "warn": [
       { "role": "bluray", "state_in": ["off", "unavailable", "unknown", "standby"] },
-      { "role": "xbox", "state_in": ["off", "unavailable", "standby", "unknown"] }
+      { "role": "xbox", "state_in": ["off", "unavailable", "standby", "unknown"] },
+      { "role": "appletv", "state_in": ["off", "unavailable", "standby", "unknown"] }
     ]
   }
 }

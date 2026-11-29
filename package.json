@@ -2,9 +2,10 @@
   "name": "home-theater-ip-control",
   "private": true,
   "scripts": {
-    "test": "node --test tests/pwa/test_controls.js tests/pwa/test_app_buttons.js tests/pwa/test_static.js tests/pwa/test_activities.js tests/pwa/test_xbox_apps.js tests/pwa/test_atv_apps.js",
+    "test": "node --test tests/pwa/test_controls.js tests/pwa/test_app_buttons.js tests/pwa/test_static.js tests/pwa/test_activities.js tests/pwa/test_xbox_apps.js tests/pwa/test_atv_apps.js tests/pwa/test_pages.js tests/pwa/test_controls_branches.js tests/pwa/test_app_branches.js tests/pwa/test_notices.js tests/pwa/test_default_volume.js tests/pwa/test_app_library_dom.js",
     "test:viewports": "node --test tests/pwa/test_pad_viewports.js",
-    "test:all": "npm test && npm run test:viewports"
+    "test:all": "npm test && npm run test:viewports",
+    "test:coverage": "node --experimental-test-coverage --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-include=pwa/app.js --test-coverage-include=pwa/controls.js --test-coverage-include=pwa/config.js --test-coverage-include=pwa/ha_client.js --test-coverage-include=pwa/contracts.js --test-coverage-include=pwa/app_library.js --test-coverage-include=pwa/sheets_core.js --test-coverage-include=pwa/sheets/*.js --test-coverage-exclude=**/node_modules/** --test tests/pwa/test_controls.js tests/pwa/test_app_buttons.js tests/pwa/test_static.js tests/pwa/test_activities.js tests/pwa/test_xbox_apps.js tests/pwa/test_atv_apps.js tests/pwa/test_pages.js tests/pwa/test_controls_branches.js tests/pwa/test_app_branches.js tests/pwa/test_notices.js tests/pwa/test_default_volume.js tests/pwa/test_app_library_dom.js && npm run test:viewports"
   },
   "devDependencies": {
     "jsdom": "^26.1.0",

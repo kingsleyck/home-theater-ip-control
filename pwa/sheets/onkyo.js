@@ -1,6 +1,5 @@
 (function (global) {
-  const registry = global.TheaterSheets || (global.TheaterSheets = {});
-  registry.onkyo = function (ctx) {
+  global.TheaterSheets.onkyo = function (ctx) {
     const avr = ctx.st("avr");
     const attrs = avr.attributes || {};
     ctx.deviceLive.textContent = ctx.avrModeLabel(avr) || avr.state || "—";
@@ -9,7 +8,7 @@
     const vol = typeof attrs.volume_level === "number" ? Math.round(attrs.volume_level * 100) + "%" : "—";
     const modes = attrs.sound_mode_list || [];
     const current = attrs.sound_mode || "";
-    const on = avr.state === "on";
+    const on = ctx.isAvrOn(avr);
     const dis = on ? "" : " disabled";
     const chips = on && modes.length
       ? `<div class="mode-row">${modes.slice(0, 12).map((m) => ctx.chip(m, m === current, `data-sound="${ctx.esc(m)}"`)).join("")}</div>`
@@ -45,4 +44,4 @@
       </div>`,
     ].join("");
   };
-})(typeof window !== "undefined" ? window : globalThis);
+})(window);

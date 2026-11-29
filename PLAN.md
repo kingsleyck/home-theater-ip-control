@@ -165,15 +165,16 @@ Site-specific strings (MAC, broadcast, AVR source label) belong in a gitignored 
 
 Power-on is serial. Shutdown is the reverse and skips any step already off.
 
-1. Wait until shutdown is `off` (continue on timeout).
-2. Display: wait out cooldown; power on; wait until power is accepted (`warming` or `on`), not full ready; set a fixed input when switching is performed at the processor.
-3. Processor (optional): reload the config entry if state is `unavailable`/`unknown`; power on; wait for I/O; settle delay; select the activity’s input and memory until confirmable sensors match.
-4. AVR: reload if `unavailable`; power on; select the activity’s source; optional default listening mode. Late lock is allowed when contracts only require a source substring.
-5. Inactive sources: sleep or power off only with commands that do not deep-shutdown a device HA cannot wake. Active source: wake or power on; wait until not off.
-6. Repeat processor routing after the source so a late HDMI lock cannot restore the last-boot input. Retry the display’s fixed input if select during warmup did not stick.
-7. `fail_if` against the same facts `contracts.json` requires for that activity label.
+1. Stop competing published activity scripts first (`script.turn_off`), refresh activity helper options (`input_select.set_options`), clear `helpers.error`, and dismiss any prior `theater_activity` notification.
+2. Wait until shutdown is `off` (continue on timeout). When a processor with a serial bridge is present, fail fast if its power state is neither `on` nor `off` before powering the display.
+3. Display: wait out cooldown (`continue_on_timeout: true` + `fail_if` timeout message); power on; wait until power is accepted (`warming` or `on`, with `fail_if` on timeout); run a conditional HDMI settle pause only when this run powered the display on; set a fixed input when switching is performed at the processor.
+4. Processor (optional): fail fast if power state is neither `on` nor `off`; send a single `switch.turn_on` if not already `on`; wait for I/O to report live (`fail_if` before powering the AVR if it does not answer); run a conditional HDMI settle pause when powered on; select the activity’s input and memory until confirmable sensors match.
+5. AVR: reload if `unavailable`; power on; run a conditional settle pause when powered on; select the activity’s source; optional default listening mode. Late lock is allowed when contracts only require a source substring.
+6. Inactive sources: sleep or power off only with commands that do not deep-shutdown a device HA cannot wake. Active source: wake or power on; wait until not off.
+7. Repeat processor routing after the source so a late HDMI lock cannot restore the last-boot input. Retry the display’s fixed input if select during warmup did not stick.
+8. Per-device `fail_if` checks against the same facts `contracts.json` requires for that activity label so the UI banner names the exact device that missed. Shutdown stops all published activity scripts first and appends post-shutdown `fail_if` checks for devices that failed to reach standby.
 
-The PWA does not start shutdown when Idle required checks already pass.
+The PWA does not start shutdown when no script is running and Idle `required` and `warn` checks all pass.
 
 ## Sequence Modification
 
@@ -242,16 +243,19 @@ Repeat a branch per activity. Encode the same structure in the publisher’s `pu
 | Concern | Rule |
 |---------|------|
 | Progress banner | Hidden when the current activity’s `required` checks all pass, or after 3 minutes (then Resync) |
-| Last-error helper | Non-empty trim ends settling and surfaces failure |
+| Last-error helper | Non-empty trim ends settling and surfaces failure in `#banner` |
+| Command failures | Floating `#notice` inside `.banner-slot` for 8 seconds without shifting controls; volume/mute failures show `"Volume change failed."` |
+| Rejected token | `auth_invalid` stops auto-reconnect, surfaces `"Home Assistant rejected the access token."` in `#banner`, and shows **Offline** to retry |
 | Help | Shown only when `roles.lumagenRestart` is set; presses that button (output restart). Omit the role when no Lumagen is in the chain. |
-| Volume | `media_player` volume services on `roles.avr` when the AVR is on |
+| Volume | `media_player` volume services on `roles.avr` when the AVR is `on`, `playing`, `paused`, or `idle`; default volume arms only on transition from `off`/`standby` or Settings edits |
 | Token | `/auth.json` from `local.json` only |
 
 ## Verification
 
 ```text
 npm test
-python tests/test_onkyo_osd.py
+npm run test:coverage
+python -m unittest discover -s tests -p "test_*.py"
 ```
 
 On a live HAOS instance, confirm each activity, activity switch, Shutdown, and idle-skip Shutdown without overlapping scripts. jsdom tests in this tree use placeholder URLs and do not power equipment. Profile-specific publish commands are listed in the example README.

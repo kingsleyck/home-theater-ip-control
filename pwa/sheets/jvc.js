@@ -1,6 +1,5 @@
 (function (global) {
-  const registry = global.TheaterSheets || (global.TheaterSheets = {});
-  registry.jvc = function (ctx) {
+  global.TheaterSheets.jvc = function (ctx) {
     const power = ctx.st("display");
     const input = ctx.st("displayInput");
     const picture = ctx.st("displayPictureMode");
@@ -25,4 +24,4 @@
       modeBtns,
     ].join("");
   };
-})(typeof window !== "undefined" ? window : globalThis);
+})(window);

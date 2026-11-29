@@ -1,7 +1,8 @@
 "use strict";
 
 /**
- * Layout / hit-target coverage for the Xbox ABXY + D-pad cluster.
+ * Layout / hit-target coverage for the Xbox ABXY + D-pad cluster, floating
+ * notices, rejected-token banner, and pill states.
  * jsdom cannot exercise real viewport geometry; these tests use Playwright.
  *
  * Requires: npm i && npx playwright install chromium
@@ -65,8 +66,8 @@ function startStatic() {
   });
 }
 
-async function openXboxPad(page, url) {
-  const states = defaultStates("Play Xbox", {
+async function openXboxPad(page, url, activity, extra) {
+  const states = defaultStates(activity || "Play Xbox", extra || {
     "media_player.xbox": "on",
     "media_player.tx_rz800": "on",
     "sensor.jvc_projector_power_state": "on",
@@ -95,10 +96,17 @@ async function openXboxPad(page, url) {
         const msg = JSON.parse(raw);
         this.sent.push(msg);
         if (msg.type === "auth") {
-          queueMicrotask(() => this._emit({ type: "auth_ok" }));
+          queueMicrotask(() => this._emit(window.__rejectAuth ? { type: "auth_invalid" } : { type: "auth_ok" }));
         } else if (msg.type === "get_states") {
           queueMicrotask(() => this._emit({
             id: msg.id, type: "result", success: true, result: entities,
+          }));
+        } else if (msg.type === "call_service" && msg.domain === "remote" && window.__failRemote) {
+          queueMicrotask(() => this._emit({
+            id: msg.id,
+            type: "result",
+            success: false,
+            error: { message: "Xbox unreachable" },
           }));
         } else if (msg.type === "subscribe_entities" || msg.type === "call_service") {
           queueMicrotask(() => this._emit({
@@ -126,8 +134,45 @@ async function openXboxPad(page, url) {
 
   await page.goto(url, { waitUntil: "networkidle", timeout: 30000 });
   await page.waitForSelector("#main:not(.hidden)", { timeout: 20000 });
-  await page.waitForSelector("#xbox-deck:not(.hidden)", { timeout: 10000 });
+  if ((activity || "Play Xbox") === "Play Xbox") {
+    await page.waitForSelector("#xbox-deck:not(.hidden)", { timeout: 10000 });
+  }
   await page.waitForTimeout(400);
+}
+
+function controlOrigins(page) {
+  return page.evaluate(() => {
+    const box = (sel) => {
+      const el = document.querySelector(sel);
+      const rect = el.getBoundingClientRect();
+      return { top: rect.top, left: rect.left };
+    };
+    return {
+      tile: box('[data-script="play_xbox"]'),
+      vol: box("#vol-up"),
+      a: box('[data-xbox="A"]'),
+      up: box('[data-xbox="Up"]'),
+    };
+  });
+}
+
+function assertUnmoved(name, before, during, after) {
+  const rows = [
+    ["play_xbox", "tile"],
+    ["vol-up", "vol"],
+    ["A", "a"],
+    ["Up", "up"],
+  ];
+  for (const [label, key] of rows) {
+    for (const [when, point] of [["during", during[key]], ["after", after[key]]]) {
+      const dTop = Math.abs(point.top - before[key].top);
+      const dLeft = Math.abs(point.left - before[key].left);
+      assert.ok(
+        dTop <= 0.5 && dLeft <= 0.5,
+        name + " " + label + " " + when + " moved top " + dTop.toFixed(2) + " left " + dLeft.toFixed(2),
+      );
+    }
+  }
 }
 
 function hitReport(page) {
@@ -187,6 +232,7 @@ describe("Xbox pad viewports", { skip: !playwright, concurrency: false }, () => 
     { name: "iPhone 14 Pro", device: devices && devices["iPhone 14 Pro"] },
     { name: "iPhone 14 Pro Max", device: devices && devices["iPhone 14 Pro Max"] },
     { name: "iPhone 15 Pro Max", device: devices && devices["iPhone 15 Pro Max"] },
+    { name: "iPhone 16", device: devices && (devices["iPhone 16"] || devices["iPhone 15"]) },
     { name: "iPad Mini", device: devices && devices["iPad Mini"] },
     { name: "iPad Pro 11", device: devices && devices["iPad Pro 11"] },
     {
@@ -270,7 +316,6 @@ describe("Xbox pad viewports", { skip: !playwright, concurrency: false }, () => 
       const before = await hitReport(page);
       assert.equal(before.hits.find((h) => h.cmd === "A").match, true);
 
-      // Simulate media_player metadata that appears after launching Netflix.
       await page.evaluate(() => {
         const box = document.getElementById("xbox-now");
         const title = document.getElementById("xbox-title");
@@ -297,7 +342,6 @@ describe("Xbox pad viewports", { skip: !playwright, concurrency: false }, () => 
         assert.ok(hit, "missing " + cmd);
         assert.equal(hit.match, true, "after now-playing " + cmd + " hit=" + hit.hitCmd);
       }
-      // Dock row (Home / Apps) remains outside the scaled stack and must stay hittable.
       assert.equal(after.hits.find((h) => h.cmd === "GoHome").match, true);
 
       await page.locator('[data-xbox="A"]').click({ timeout: 3000 });
@@ -309,6 +353,142 @@ describe("Xbox pad viewports", { skip: !playwright, concurrency: false }, () => 
       );
       assert.ok(sent.includes("A"), "A after now-playing: " + JSON.stringify(sent));
       assert.ok(sent.includes("Down"), "Down after now-playing: " + JSON.stringify(sent));
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps controls still when a pad notice appears and covers an activity error cleanly", async () => {
+    const profile = profiles.find((item) => item.name === "short phone (tight height)");
+    const context = await browser.newContext({
+      ...profile.device,
+      deviceScaleFactor: 2,
+    });
+    const page = await context.newPage();
+    try {
+      await openXboxPad(page, baseUrl);
+      const before = await controlOrigins(page);
+      await page.evaluate(() => { window.__failRemote = true; });
+      await page.locator('[data-xbox="A"]').click({ timeout: 3000 });
+      await page.waitForFunction(() => {
+        const notice = document.getElementById("notice");
+        return notice && !notice.classList.contains("hidden") && notice.textContent === "Xbox unreachable";
+      });
+      await page.waitForTimeout(300);
+      const during = await controlOrigins(page);
+      await page.locator('[data-device="jvc"]').click({ timeout: 3000 });
+      await page.waitForSelector("#device-sheet:not(.hidden)");
+      await page.locator("#device-back").click({ timeout: 3000 });
+      await page.waitForFunction(() => document.getElementById("notice").classList.contains("hidden"), null, { timeout: 12000 });
+      const after = await controlOrigins(page);
+      assertUnmoved("short phone", before, during, after);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("shows a rejected token in the banner without covering the header", async () => {
+    const tokenText = "Home Assistant rejected the access token.";
+    const profile = profiles.find((item) => item.name === "iPhone 16");
+    const context = await browser.newContext({
+      ...profile.device,
+      deviceScaleFactor: profile.device.deviceScaleFactor || 3,
+    });
+    const page = await context.newPage();
+    try {
+      await openXboxPad(page, baseUrl);
+      await page.evaluate(() => {
+        window.__rejectAuth = true;
+        document.getElementById("reconnect").click();
+      });
+      await page.waitForFunction((text) => {
+        const banner = document.getElementById("banner");
+        return banner && !banner.classList.contains("hidden") && banner.textContent === text;
+      }, tokenText);
+      const layout = await page.evaluate(() => {
+        const banner = document.getElementById("banner");
+        const reconnect = document.getElementById("reconnect");
+        const header = document.querySelector("#main header");
+        return {
+          bannerText: banner.textContent,
+          bannerHidden: banner.classList.contains("hidden"),
+          reconnectHidden: reconnect.hidden,
+          reconnectText: reconnect.textContent,
+          headerOverflow: header.scrollWidth - header.clientWidth,
+        };
+      });
+      assert.equal(layout.bannerHidden, false);
+      assert.equal(layout.bannerText, tokenText);
+      assert.equal(layout.reconnectHidden, false);
+      assert.equal(layout.reconnectText, "Offline");
+      assert.ok(layout.headerOverflow <= 1, "header overflow " + layout.headerOverflow);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("shows the Lumagen pill warning dot for unknown and unavailable versus off", async () => {
+    const profile = profiles.find((item) => item.name === "iPhone 16");
+    const cases = [
+      { state: "off", warn: false },
+      { state: "unknown", warn: true },
+      { state: "unavailable", warn: true },
+    ];
+    for (const item of cases) {
+      const context = await browser.newContext({
+        ...profile.device,
+        deviceScaleFactor: profile.device.deviceScaleFactor || 3,
+      });
+      const page = await context.newPage();
+      try {
+        await openXboxPad(page, baseUrl, "Idle", {
+          "sensor.jvc_projector_power_state": "standby",
+          "switch.lumagen_radiancepro_power": item.state,
+          "media_player.tx_rz800": "off",
+          "media_player.panasonic_bluray": "off",
+          "media_player.xbox": "off",
+          "media_player.apple_tv": "off",
+        });
+        const pill = await page.evaluate(() => {
+          const btn = document.querySelector('[data-device="lumagen"]');
+          const dot = btn && btn.querySelector(".dot");
+          const val = btn && btn.querySelector(".val");
+          return {
+            hasOff: dot ? dot.classList.contains("off") : false,
+            hasWarn: dot ? dot.classList.contains("warn") : false,
+            text: val ? val.textContent.trim() : "",
+          };
+        });
+        assert.equal(pill.text, item.state);
+        assert.equal(pill.hasWarn, item.warn);
+        assert.equal(pill.hasOff, !item.warn);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
+  it("does not set receiver volume when Play Xbox opens with AVR already on", async () => {
+    const profile = profiles.find((item) => item.name === "iPhone 16");
+    const context = await browser.newContext({
+      ...profile.device,
+      deviceScaleFactor: profile.device.deviceScaleFactor || 3,
+    });
+    const page = await context.newPage();
+    try {
+      await openXboxPad(page, baseUrl);
+      const levels = await page.evaluate(() => {
+        const found = [];
+        for (const sock of window.__wsList || []) {
+          for (const msg of sock.sent || []) {
+            if (msg.type === "call_service" && msg.service === "volume_set") {
+              found.push(msg.service_data && msg.service_data.volume_level);
+            }
+          }
+        }
+        return found;
+      });
+      assert.deepEqual(levels, []);
     } finally {
       await context.close();
     }

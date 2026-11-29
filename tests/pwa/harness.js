@@ -11,9 +11,16 @@ function readPwa(name) {
   return fs.readFileSync(path.join(PWA, name), "utf8");
 }
 
+function evalPwa(scope, name) {
+  const file = path.join(PWA, name).replace(/\\/g, "/");
+  const src = readPwa(name);
+  scope.eval(src + "\n//# sourceURL=file:///" + file);
+}
+
 function defaultStates(activity, extra) {
   const roles = {
     "script.watch_bluray": "off",
+    "script.watch_streaming": "off",
     "script.play_xbox": "off",
     "script.theater_shutdown": "off",
     "script.theater_resync": "off",
@@ -28,26 +35,27 @@ function defaultStates(activity, extra) {
     "remote.panasonic_bluray": "on",
     "media_player.xbox": "off",
     "remote.xbox": "on",
-      "button.lumagen_radiancepro_restart_outputs": "unknown",
-      "select.jvc_projector_input": "hdmi1",
-      "select.jvc_projector_picture_mode": "cinema",
-      "sensor.jvc_projector_content_type": "hdr10",
-      "sensor.jvc_projector_colorimetry": "bt709",
-      "sensor.jvc_projector_source_display": "4K60",
-      "sensor.jvc_projector_light_source_time": "312",
-      "sensor.lumagen_radiancepro_input_video_status": "Active Video",
-      "sensor.lumagen_radiancepro_logical_input": "1",
-      "sensor.lumagen_radiancepro_source_resolution": "2160",
-      "sensor.lumagen_radiancepro_source_refresh_rate": "60",
-      "sensor.lumagen_radiancepro_source_dynamic_range": "HDR",
-      "sensor.lumagen_radiancepro_output_resolution": "2160",
-      "sensor.lumagen_radiancepro_output_refresh_rate": "60",
-      "sensor.lumagen_radiancepro_output_colorspace": "BT.2020",
-      "sensor.lumagen_radiancepro_output_cms_label": "Film",
-      "sensor.lumagen_radiancepro_output_style_label": "MEMA",
-      "button.lumagen_radiancepro_reload_config": "unknown",
-    };
-  if (extra) Object.assign(roles, extra);
+    "media_player.apple_tv": "off",
+    "remote.apple_tv": "on",
+    "button.lumagen_radiancepro_restart_outputs": "unknown",
+    "select.jvc_projector_input": "hdmi1",
+    "select.jvc_projector_picture_mode": "cinema",
+    "sensor.jvc_projector_content_type": "hdr10",
+    "sensor.jvc_projector_colorimetry": "bt709",
+    "sensor.jvc_projector_source_display": "4K60",
+    "sensor.jvc_projector_light_source_time": "312",
+    "sensor.lumagen_radiancepro_input_video_status": "Active Video",
+    "sensor.lumagen_radiancepro_logical_input": "1",
+    "sensor.lumagen_radiancepro_source_resolution": "2160",
+    "sensor.lumagen_radiancepro_source_refresh_rate": "60",
+    "sensor.lumagen_radiancepro_source_dynamic_range": "HDR",
+    "sensor.lumagen_radiancepro_output_resolution": "2160",
+    "sensor.lumagen_radiancepro_output_refresh_rate": "60",
+    "sensor.lumagen_radiancepro_output_colorspace": "BT.2020",
+    "sensor.lumagen_radiancepro_output_cms_label": "Film",
+    "sensor.lumagen_radiancepro_output_style_label": "MEMA",
+    "button.lumagen_radiancepro_reload_config": "unknown",
+  };
   const attrs = {
     "media_player.tx_rz800": {
       volume_level: 0.42,
@@ -66,23 +74,82 @@ function defaultStates(activity, extra) {
       options: ["cinema", "natural", "frame_adapt_hdr"],
     },
   };
-  return Object.entries(roles).map(([entity_id, state]) => {
-    if (state && typeof state === "object" && !Array.isArray(state) && ("state" in state || "attributes" in state)) {
+  if (extra) {
+    for (const [entity_id, value] of Object.entries(extra)) {
+      if (value && typeof value === "object" && !Array.isArray(value) && ("state" in value || "attributes" in value)) {
+        roles[entity_id] = value.state != null ? value.state : "unknown";
+        attrs[entity_id] = Object.assign({}, attrs[entity_id] || {}, value.attributes || {});
+      } else {
+        roles[entity_id] = value;
+      }
+    }
+  }
+  return Object.entries(roles).map(([entity_id, state]) => ({
+    entity_id,
+    state,
+    attributes: attrs[entity_id] || {},
+  }));
+}
+
+function defaultBrowse(msg) {
+  const entity = String(msg.entity_id || "");
+  if (entity.includes("apple")) {
+    if (msg.media_content_id) {
       return {
-        entity_id,
-        state: state.state != null ? state.state : "unknown",
-        attributes: Object.assign({}, attrs[entity_id] || {}, state.attributes || {}),
+        media_content_id: msg.media_content_id,
+        media_content_type: msg.media_content_type || "apps",
+        children: [
+          { media_content_type: "app", media_content_id: "com.apple.TVWatchList", title: "TV" },
+          { media_content_type: "app", media_content_id: "apps", title: "apps" },
+          { media_content_type: "movie", media_content_id: "", title: "" },
+          null,
+        ],
       };
     }
     return {
-      entity_id,
-      state,
-      attributes: attrs[entity_id] || {},
+      title: "Apps",
+      media_class: "directory",
+      media_content_type: "apps",
+      media_content_id: "",
+      children: [
+        {
+          media_content_id: "apps",
+          title: "Apps",
+          media_content_type: "apps",
+          can_expand: true,
+          children: [],
+        },
+      ],
     };
-  });
+  }
+  if (msg.media_content_id === "fail-folder") {
+    return { __fail: true };
+  }
+  if (msg.media_content_id) {
+    return {
+      media_content_id: msg.media_content_id,
+      children: [
+        { can_play: true, media_content_id: "APP3", title: "Hulu", thumbnail: "https://cdn.example/h.png", media_content_type: "channel" },
+        { can_play: true, media_content_id: "9WZDNCRFJ3TJ", title: "Netflix" },
+      ],
+    };
+  }
+  return {
+    title: "Apps",
+    media_class: "directory",
+    media_content_type: "app",
+    media_content_id: "",
+    children: [
+      { title: "Netflix", media_content_id: "9WZDNCRFJ3TJ", media_content_type: "app", can_play: true, can_expand: false, thumbnail: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect fill='%23e50914' width='96' height='96'/%3E%3Ctext x='48' y='58' text-anchor='middle' fill='white' font-size='28' font-family='sans-serif'%3EN%3C/text%3E%3C/svg%3E" },
+      { title: "Disney+", media_content_id: "9NXQXX0F5D06", media_content_type: "app", can_play: true, can_expand: false, thumbnail: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect fill='%23113ccf' width='96' height='96'/%3E%3Ctext x='48' y='58' text-anchor='middle' fill='white' font-size='22' font-family='sans-serif'%3ED%2B%3C/text%3E%3C/svg%3E" },
+      { title: "Halo Infinite", media_content_id: "9PLN1J1P8P8J", media_content_type: "game", can_play: true, can_expand: false, thumbnail: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect fill='%233a7d44' width='96' height='96'/%3E%3Ctext x='48' y='58' text-anchor='middle' fill='white' font-size='28' font-family='sans-serif'%3EH%3C/text%3E%3C/svg%3E" },
+      { title: "YouTube", media_content_id: "9WZDNCRF1Q69", media_content_type: "app", can_play: true, can_expand: false, thumbnail: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect fill='%23ff0000' width='96' height='96'/%3E%3Ctext x='48' y='58' text-anchor='middle' fill='white' font-size='28' font-family='sans-serif'%3EYT%3C/text%3E%3C/svg%3E" },
+      { title: "No Art App", media_content_id: "9NOTHUMB0001", media_content_type: "app", can_play: true, can_expand: false, thumbnail: "" },
+    ],
+  };
 }
 
-function createFakeWebSocket(getStates, getBrowseMedia) {
+function createFakeWebSocket(getStates, hooks) {
   class FakeWebSocket {
     constructor(url) {
       this.url = url;
@@ -90,10 +157,12 @@ function createFakeWebSocket(getStates, getBrowseMedia) {
       this.sent = [];
       this.listeners = { open: [], close: [], error: [], message: [] };
       FakeWebSocket.instances.push(this);
+      const self = this;
       queueMicrotask(() => {
-        this.readyState = FakeWebSocket.OPEN;
-        this.listeners.open.forEach((fn) => fn());
-        this._emit({ type: "auth_required" });
+        if (hooks && hooks.neverOpen) return;
+        self.readyState = FakeWebSocket.OPEN;
+        self.listeners.open.forEach((fn) => fn());
+        if (!(hooks && hooks.skipAuth)) self._emit({ type: "auth_required" });
       });
     }
     addEventListener(type, fn) {
@@ -107,6 +176,14 @@ function createFakeWebSocket(getStates, getBrowseMedia) {
     send(raw) {
       const msg = JSON.parse(raw);
       this.sent.push(msg);
+      if (hooks && hooks.onSend) {
+        const custom = hooks.onSend(msg, this);
+        if (custom === false) return;
+        if (custom) {
+          queueMicrotask(() => this._emit(custom));
+          return;
+        }
+      }
       if (msg.type === "auth") {
         queueMicrotask(() => this._emit({ type: "auth_ok" }));
       } else if (msg.type === "get_states") {
@@ -123,28 +200,20 @@ function createFakeWebSocket(getStates, getBrowseMedia) {
           success: true,
           result: {},
         }));
-      } else if (msg.type === "media_player/browse_media") {
-        const tree = typeof getBrowseMedia === "function"
-          ? getBrowseMedia(msg)
-          : {
-            title: "Apps",
-            media_class: "directory",
-            media_content_type: "app",
-            media_content_id: "",
-            children: [
-              { title: "Netflix", media_content_id: "9WZDNCRFJ3TJ", media_content_type: "app", can_play: true, can_expand: false, thumbnail: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect fill='%23e50914' width='96' height='96'/%3E%3Ctext x='48' y='58' text-anchor='middle' fill='white' font-size='28' font-family='sans-serif'%3EN%3C/text%3E%3C/svg%3E" },
-              { title: "Disney+", media_content_id: "9NXQXX0F5D06", media_content_type: "app", can_play: true, can_expand: false, thumbnail: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect fill='%23113ccf' width='96' height='96'/%3E%3Ctext x='48' y='58' text-anchor='middle' fill='white' font-size='22' font-family='sans-serif'%3ED%2B%3C/text%3E%3C/svg%3E" },
-              { title: "Halo Infinite", media_content_id: "9PLN1J1P8P8J", media_content_type: "game", can_play: true, can_expand: false, thumbnail: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect fill='%233a7d44' width='96' height='96'/%3E%3Ctext x='48' y='58' text-anchor='middle' fill='white' font-size='28' font-family='sans-serif'%3EH%3C/text%3E%3C/svg%3E" },
-              { title: "YouTube", media_content_id: "9WZDNCRF1Q69", media_content_type: "app", can_play: true, can_expand: false, thumbnail: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect fill='%23ff0000' width='96' height='96'/%3E%3Ctext x='48' y='58' text-anchor='middle' fill='white' font-size='28' font-family='sans-serif'%3EYT%3C/text%3E%3C/svg%3E" },
-              { title: "No Art App", media_content_id: "9NOTHUMB0001", media_content_type: "app", can_play: true, can_expand: false, thumbnail: "" },
-            ],
-          };
-        queueMicrotask(() => this._emit({
-          id: msg.id,
-          type: "result",
-          success: true,
-          result: tree,
-        }));
+      } else {
+        queueMicrotask(() => {
+          const result = defaultBrowse(msg);
+          if (result && result.__fail) {
+            this._emit({
+              id: msg.id,
+              type: "result",
+              success: false,
+              error: { message: "browse failed" },
+            });
+            return;
+          }
+          this._emit({ id: msg.id, type: "result", success: true, result });
+        });
       }
     }
     _emit(data) {
@@ -182,14 +251,32 @@ function press(window, el, props) {
 
 function bootDom(options) {
   options = options || {};
-  const html = readPwa("index.html").replace(/<script[\s\S]*?<\/script>/g, "");
+  let html = options.html || readPwa("index.html").replace(/<script[\s\S]*?<\/script>/g, "");
+  for (const id of options.stripIds || []) {
+    html = html.replaceAll(`id="${id}"`, `id="${id}-stripped"`);
+  }
   const dom = new JSDOM(html, {
-    url: "http://127.0.0.1:8765/",
+    url: options.url || "http://127.0.0.1:8765/",
     pretendToBeVisual: true,
     runScripts: "outside-only",
     userAgent: options.userAgent || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0",
   });
   const { window } = dom;
+  if (options.standalone) {
+    Object.defineProperty(window.navigator, "standalone", {
+      configurable: true,
+      get() { return true; },
+    });
+  }
+  if (Object.prototype.hasOwnProperty.call(options, "matchMedia")) {
+    window.matchMedia = options.matchMedia;
+  }
+  if (options.noVisualViewport) {
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: undefined });
+  }
+  if (options.noResizeObserver) {
+    window.ResizeObserver = undefined;
+  }
   if (options.userAgent) {
     Object.defineProperty(window.navigator, "userAgent", {
       configurable: true,
@@ -215,21 +302,54 @@ function bootDom(options) {
       return { ok: true, json: async () => JSON.parse(readPwa("contracts.json")) };
     }
     if (href.includes("onkyo-osd")) {
+      if (options.osdFail) return { ok: false, json: async () => ({}) };
       return { ok: true, json: async () => ({ ok: true }) };
     }
     return { ok: false };
   };
-  const FakeWebSocket = createFakeWebSocket(options.states || defaultStates(options.activity, options.extra));
+  if (options.fetchImpl) window.fetch = options.fetchImpl;
+  const FakeWebSocket = createFakeWebSocket(
+    options.states || defaultStates(options.activity, options.extra),
+    options.wsHooks,
+  );
   window.WebSocket = FakeWebSocket;
-  window.eval(readPwa("config.js"));
+  if (options.timerUnref) {
+    const origSetInterval = window.setInterval.bind(window);
+    const origClearInterval = window.clearInterval.bind(window);
+    const origSetTimeout = window.setTimeout.bind(window);
+    const origClearTimeout = window.clearTimeout.bind(window);
+    const wrap = (id) => ({ id, unref() {} });
+    window.setInterval = (fn, ms, ...args) => wrap(origSetInterval(fn, ms, ...args));
+    window.clearInterval = (handle) => origClearInterval(handle && handle.id != null ? handle.id : handle);
+    window.setTimeout = (fn, ms, ...args) => wrap(origSetTimeout(fn, ms, ...args));
+    window.clearTimeout = (handle) => origClearTimeout(handle && handle.id != null ? handle.id : handle);
+  }
+  if (!options.noResizeObserver && typeof window.ResizeObserver !== "function") {
+    window.ResizeObserver = class ResizeObserver {
+      constructor(cb) { this.cb = cb; }
+      observe() { if (this.cb) this.cb(); }
+      disconnect() {}
+    };
+  }
+  if (!options.noVisualViewport && !window.visualViewport) {
+    window.visualViewport = {
+      addEventListener() {},
+      removeEventListener() {},
+    };
+  }
+  evalPwa(window, "config.js");
   if (typeof options.mutateConfig === "function") {
     options.mutateConfig(window.THEATER_CONFIG);
   }
-  window.eval(readPwa("controls.js"));
-  ["jvc.js", "lumagen.js", "onkyo.js", "panasonic.js", "xbox.js", "appletv.js"].forEach((name) => {
-    window.eval(readPwa(path.join("sheets", name)));
+  if (!options.skipControls) evalPwa(window, "controls.js");
+  ["ha_client.js", "contracts.js", "app_library.js", "sheets_core.js"].forEach((name) => {
+    evalPwa(window, name);
   });
-  window.eval(readPwa("app.js"));
+  ["jvc.js", "lumagen.js", "onkyo.js", "panasonic.js", "xbox.js", "appletv.js"].forEach((name) => {
+    evalPwa(window, path.join("sheets", name));
+  });
+  if (options.beforeApp) options.beforeApp(window);
+  evalPwa(window, "app.js");
   return { window, document: window.document, FakeWebSocket, errors, vibrateCalls, fetches, fire: (el, type, props) => fire(window, el, type, props) };
 }
 
@@ -243,6 +363,7 @@ module.exports = {
   ROOT,
   PWA,
   readPwa,
+  evalPwa,
   defaultStates,
   flush,
   fire,

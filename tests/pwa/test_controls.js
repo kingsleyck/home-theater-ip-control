@@ -3,9 +3,9 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { JSDOM } = require("jsdom");
-const { readPwa, fire } = require("./harness");
+const { evalPwa, fire } = require("./harness");
 
-eval(readPwa("controls.js"));
+evalPwa(globalThis, "controls.js");
 const Controls = globalThis.TheaterControls;
 
 const IPHONE = {

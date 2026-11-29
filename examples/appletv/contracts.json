@@ -25,7 +25,7 @@
       },
       {
         "role": "avr",
-        "not_state": ["on", "playing", "paused"]
+        "not_state": ["on", "playing", "paused", "idle"]
       }
     ],
     "warn": [

@@ -238,6 +238,7 @@ describe("Xbox apps sheet and settings prefs", () => {
   it("exposes default volume and favorites controls in Settings", async () => {
     const ctx = await boot();
     press(ctx.window, ctx.document.getElementById("open-settings"));
+    await flush(8);
     assert.equal(ctx.document.getElementById("settings-sheet").classList.contains("hidden"), false);
     const slider = ctx.document.getElementById("settings-default-volume");
     assert.ok(slider);

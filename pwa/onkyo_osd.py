@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 import socket
 import struct
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_FILE = ROOT / "local.json"
+_send_lock = threading.Lock()
 
 COMMANDS = {
     "setup": "OSDMENU",
@@ -57,6 +59,6 @@ def send(alias: str, host: str | None = None, port: int | None = None, timeout: 
     if not host:
         raise ValueError("osdHost is not set in local.json")
     cmd = resolve(alias)
-    with socket.create_connection((host, port), timeout=timeout) as sock:
+    with _send_lock, socket.create_connection((host, port), timeout=timeout) as sock:
         sock.sendall(packet(cmd))
     return cmd

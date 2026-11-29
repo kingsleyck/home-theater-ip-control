@@ -136,7 +136,7 @@ TLS applies when the Wi-Fi is shared with guests, another VLAN can route to the 
 
 8. On a phone on the same LAN, open the printed URL in Safari → Share → Add to Home Screen → Open as a Web App.
 
-Optional host fields in `local.json`: `osdHost` / `osdPort` for the Onkyo Setup one-shot (`POST /onkyo-osd`); `publicUrl` for `/print-qr.html`. Optional: `pip install segno` so `/qr.svg` is generated. Optional: install `theater-ui.service.example` on the always-on host.
+Optional host fields in `local.json`: `osdHost` / `osdPort` for the Onkyo Setup one-shot (`POST`-only `/onkyo-osd`, same-origin enforced); `publicUrl` for `/print-qr.html`. `serve.py` serves only allowlisted static web assets and caps `/media-art` proxy responses at 2 MiB. Optional: `pip install segno` so `/qr.svg` is generated. Optional: install `theater-ui.service.example` on the always-on host.
 
 ## Activity Extension
 
@@ -162,18 +162,19 @@ The LG C3 + Denon + Apple TV profile with full contracts is defined under [`exam
 
 The sheet callback receives `st`, `esc`, `pretty`, `chip`, `factsBox`, `factRow`, and the sheet header elements. Power and routing are defined in activity scripts. Sheets present diagnostics and safe extras.
 
-`renderSheet` in `pwa/app.js` calls `TheaterSheets` for `appletv`. JVC, Lumagen, Onkyo, Panasonic, and Xbox render from the inline functions in that file. A new pill id is included in that dispatcher before the sheet module renders.
+`renderSheet` in `pwa/sheets_core.js` dispatches every pill id through `TheaterSheets[pill.id]`. Built-in device sheets (`jvc.js`, `lumagen.js`, `onkyo.js`, `panasonic.js`, `xbox.js`, `appletv.js`) all register on `TheaterSheets`.
 
 ## Verification
 
 ```text
 npm install
 npm test
+npm run test:coverage
 npm run test:viewports
-python tests/test_onkyo_osd.py
+python -m unittest discover -s tests -p "test_*.py"
 ```
 
-`npm test` runs jsdom unit tests (placeholder URLs `http://127.0.0.1:8765` and `http://homeassistant.local`). `npm run test:viewports` launches Playwright Chromium against several phone and tablet sizes and asserts ABXY and D-pad centers remain hittable after pad scaling. Playwright Chromium is installed once with `npx playwright install chromium`. `npm run test:all` runs both. Live-rack sequence tests and host backup scripts are omitted from this tree.
+`npm test` runs jsdom unit tests (placeholder URLs `http://127.0.0.1:8765` and `http://homeassistant.local`). `npm run test:coverage` enforces 100% line and branch coverage across `pwa/*.js` and `pwa/sheets/*.js` and runs `npm run test:viewports`. `npm run test:viewports` launches Playwright Chromium against phone and tablet sizes and asserts ABXY and D-pad centers remain hittable after pad scaling. Playwright Chromium is installed once with `npx playwright install chromium`. `npm run test:all` runs `npm test` and `npm run test:viewports`. Live-rack sequence tests and host backup scripts are omitted from this tree.
 
 ## License
 

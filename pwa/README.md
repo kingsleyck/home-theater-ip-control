@@ -8,12 +8,16 @@ This directory contains the theater progressive web application (PWA) served to 
 |------|------|
 | `index.html` | Shell: activity mount, Settings, Xbox / Panasonic / Apple TV decks, device sheet, shutdown, volume |
 | `styles.css` | Layout + tangible controls + themed docks (Ember / Void / Phosphor / Abyss) |
-| `app.js` | HA WebSocket, contracts, progress, config-driven activities, deck by `data-deck`, sheets, Settings |
-| `controls.js` | Immediate pointerdown and iOS haptic switch overlay |
+| `app.js` | Shell bootstrap, config-driven activities, volume, notices, Settings, pad scaling, render loop |
+| `ha_client.js` | Home Assistant WebSocket connect/reconnect, auth handling (`auth_invalid`), entity diffing, service calls |
+| `contracts.js` | Activity contract evaluation, settling/progress state, progress copy |
+| `app_library.js` | Shared Xbox and Apple TV app catalog, favorites, blacklist, logo-normalized tiles |
+| `sheets_core.js` | Shared sheet/pill/media helpers and `TheaterSheets[pill.id]` sheet dispatcher |
+| `controls.js` | Immediate pointerdown, double-tap with keyboard activation, and iOS haptic switch overlay |
 | `config.js` | Room `name`, shutdown copy, activities (`label` plus optional `tile`), scripts, helpers, pills (`label` plus optional `kicker`), role → entity map |
 | `contracts.json` | Required versus warn state for Idle and each activity `label` |
 | `sheets/` | Device detail modules registered on `TheaterSheets` by pill `id` |
-| `serve.py` | HTTP server; injects `/auth.json`; proxies cover art and App Store icons (`/app-icon`); Onkyo Setup POST |
+| `serve.py` | Hardened HTTP server: static allowlist, `/auth.json`, 2 MiB `/media-art` proxy, atomic `/app-icon` cache, `POST`-only same-origin `/onkyo-osd` |
 | `onkyo_osd.py` | Whitelisted eISCP Setup keys (the Onkyo integration has no OSD service) |
 | `manifest.webmanifest` | Home Screen name and icons |
 | `print-qr.html` | Printable QR that reads `publicUrl` from `/auth.json` |
@@ -21,11 +25,14 @@ This directory contains the theater progressive web application (PWA) served to 
 ## Home Assistant Interface
 
 1. `serve.py` reads `../local.json` and serves `/auth.json` (`haUrl` and token). The token is not written into git.
-2. `app.js` opens the Home Assistant WebSocket, authenticates, subscribes to theater entities, and calls `script.turn_on` plus volume and remote services on that socket. After a phone or tablet lock, or any other socket drop, it reconnects on its own; an **Offline** header button appears only after several failed retries and can force a reconnect. The header gear opens Settings (themes).
-3. `/media-art?src=/api/...` proxies Home Assistant media images so the phone does not require a second CORS or auth path.
-4. Onkyo Setup keys POST to `/onkyo-osd?cmd=…`. `serve.py` sends one eISCP packet to `osdHost`:`osdPort` from `local.json` and closes. A second eISCP client can drop the Home Assistant session; Resync reloads routing after the pill returns.
+2. `ha_client.js` opens the Home Assistant WebSocket, authenticates, subscribes to theater entities, and calls `script.turn_on` plus volume and remote services on that socket. After a phone or tablet lock or socket drop, it reconnects on its own; an **Offline** header button appears after several failed retries and can force a reconnect. If Home Assistant rejects the token (`auth_invalid`), automatic reconnect stops, **Offline** appears immediately, and `#banner` reports `"Home Assistant rejected the access token."` until the user retries.
+3. `/media-art?src=/api/...` proxies Home Assistant `image/*` responses up to 2 MiB (rejecting control characters, `..`, and `//`) so the phone does not require a second CORS or auth path.
+4. Onkyo Setup keys require `POST /onkyo-osd?cmd=…` from a matching `Origin`/`Host` (`GET` returns `405`, cross-origin returns `403`). `serve.py` sends one eISCP packet (serialized with a lock) to `osdHost`:`osdPort` from `local.json` and closes. A second eISCP client can drop the Home Assistant session; Resync reloads routing after the pill returns.
+5. `serve.py` serves only allowlisted web asset suffixes (blocking `.py`, hidden files, and `/app-icon-cache*` on `GET` and `HEAD`), sends `immutable` caching on `?v=` versioned assets, and sends `no-store` on HTML, `/auth.json`, and unversioned files.
 
-Progress hides when `contracts.json` required checks pass. Shutdown confirmation is a centered modal. Cancel or backdrop tap does not start the script. When the stack already matches Idle, confirm does not invoke `script.theater_shutdown`. Status pills open device diagnostics and safe extras (picture mode, listening mode, Onkyo Setup, extra remote keys, Lumagen restart/reload). Activities own power and routing.
+Command failures (pad keys, volume/mute, sheet controls, activity starts, app launches) appear in a floating `#notice` inside `.banner-slot` for 8 seconds without shifting controls; volume and mute failures always show `"Volume change failed."`. Default receiver volume arms only when the AVR powers on from `off` or `standby` (or when changed/reset in Settings), ignoring transient `unavailable` blips and re-arming if `volume_set` fails. Receiver states `on`, `playing`, `paused`, and `idle` are all treated as on. Status pills show a warning dot on `warming`, `cooling`, `unavailable`, and `unknown`, and only rewrite the status-bar DOM when pill HTML changes; playback clocks update without rebuilding status pills. Settings displays the loaded cache generation (`vN` from `app.js?v=N`) in `#settings-cache`.
+
+Progress hides when `contracts.json` required checks pass. Shutdown confirmation is a centered modal. Cancel or backdrop tap does not start the script. When no script is running and Idle `required` and `warn` checks all pass, confirm does not invoke `script.theater_shutdown`. Status pills open device diagnostics and safe extras (picture mode, listening mode, Onkyo Setup, extra remote keys, Lumagen restart/reload). Activities own power and routing.
 
 Activity button text uses `tile` when that field is set, and `label` otherwise. `label` is the helper option and the `contracts.json` key. The JVC sample tiles read Blu-Ray, Streaming, and Xbox.
 
@@ -37,7 +44,7 @@ Pills that share an `exclusive` key occupy one slot. The pill whose `activity` m
 
 ## Cache Bust
 
-After UI changes, increment the shared `?v=N` query on `styles.css`, `config.js`, `controls.js`, `sheets/*.js`, `app.js`, and the `contracts.json` fetch together. Safari retains cached copies of these assets.
+After UI changes, increment the shared `?v=N` query on `styles.css`, `config.js`, `controls.js`, `ha_client.js`, `contracts.js`, `app_library.js`, `sheets_core.js`, `sheets/*.js`, `app.js`, and the `contracts.json` fetch together. Safari retains cached copies of these assets, and `serve.py` marks `?v=` assets immutable. Settings shows the active generation (`vN`) at the bottom of the sheet.
 
 ## iOS Constraints
 

@@ -1,6 +1,5 @@
 (function (global) {
-  const registry = global.TheaterSheets || (global.TheaterSheets = {});
-  registry.xbox = function (ctx) {
+  global.TheaterSheets.xbox = function (ctx) {
     const xbox = ctx.st("xbox");
     ctx.deviceLive.textContent = xbox.state || "—";
     const ready = ctx.isOn(xbox.state);
@@ -15,7 +14,7 @@
         </div>
       </div>`,
       `<form class="xbox-type">
-        <input type="password" name="q" enterkeyhint="enter" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Type" aria-label="Type to Xbox"${dis} />
+        <input type="password" name="q" enterkeyhint="send" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="" aria-label="Send text to Xbox"${dis} />
         <button type="submit" class="xsys" aria-label="Send"${dis}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M19 5v7a4 4 0 0 1-4 4H6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
@@ -31,4 +30,4 @@
       </div>`,
     ].join("");
   };
-})(typeof window !== "undefined" ? window : globalThis);
+})(window);

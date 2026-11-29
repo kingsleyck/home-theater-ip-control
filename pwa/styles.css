@@ -1192,14 +1192,35 @@ button:disabled .haptic-switch {
     0 1px 0 #0a0a0c,
     inset 0 3px 6px rgba(0, 0, 0, 0.45);
 }
+.banner-slot {
+  position: relative;
+  flex-shrink: 0;
+}
+.banner-slot:has(#banner:not(.hidden)) {
+  margin-bottom: 8px;
+}
 .banner {
   background: rgba(154, 74, 62, 0.16);
   border: 1px solid rgba(154, 74, 62, 0.4);
   color: #c9b0ab;
   padding: 8px 12px;
   border-radius: 12px;
-  margin-bottom: 8px;
+  margin-bottom: 0;
   flex-shrink: 0;
+}
+.notice {
+  position: absolute;
+  z-index: 20;
+  top: 0;
+  right: 0;
+  left: 0;
+  box-sizing: border-box;
+  min-height: 100%;
+  margin: 0;
+  pointer-events: none;
+  overflow-wrap: break-word;
+  background-color: var(--bg);
+  background-image: linear-gradient(rgba(154, 74, 62, 0.16), rgba(154, 74, 62, 0.16));
 }
 .error { color: #e09a90; }
 .foot { display: none; }
@@ -1282,11 +1303,17 @@ button:disabled .haptic-switch {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 4px;
 }
 .settings-card > header h2 {
   margin: 0;
   font-size: 1.05rem;
+}
+.settings-cache {
+  margin: 0 0 12px;
+  font-size: 0.68rem;
+  line-height: 1.2;
+  color: var(--muted);
 }
 .settings-section {
   margin-bottom: 14px;

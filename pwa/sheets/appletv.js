@@ -1,6 +1,5 @@
 (function (global) {
-  const registry = global.TheaterSheets || (global.TheaterSheets = {});
-  registry.appletv = function (ctx) {
+  global.TheaterSheets.appletv = function (ctx) {
     const atv = ctx.st("appletv");
     const attrs = atv.attributes || {};
     ctx.deviceLive.textContent = atv.state || "—";
@@ -19,4 +18,4 @@
       </div>`,
     ].join("");
   };
-})(typeof window !== "undefined" ? window : globalThis);
+})(window);

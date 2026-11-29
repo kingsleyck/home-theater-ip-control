@@ -1,4 +1,4 @@
-"""Offline graph checks for the optional Watch Streaming publisher.
+"""Offline graph checks for the sample activity publisher.
 
 Building a script graph must not call Home Assistant.
 """
@@ -53,6 +53,19 @@ def entity_ids(node):
     return found
 
 
+def turn_off_targets(node):
+    found = []
+    if isinstance(node, dict):
+        if node.get("action") == "script.turn_off":
+            found.append(node.get("target", {}).get("entity_id"))
+        for value in node.values():
+            found.extend(turn_off_targets(value))
+    elif isinstance(node, list):
+        for item in node:
+            found.extend(turn_off_targets(item))
+    return found
+
+
 class _Ha:
     def __init__(self):
         self.calls = []
@@ -101,7 +114,7 @@ class PublishStreamingTest(unittest.TestCase):
         self.assertNotIn("suspend", blob)
         self.assertNotIn("wakeup", blob)
         self.assertNotIn("media_player.apple_tv", blob)
-        self.assertNotIn("unavailable until", blob)
+        self.assertNotIn("watch_streaming", blob)
         xbox = scripts["play_xbox"]
         self.assertEqual(xbox["mode"], "restart")
         xbox_blob = json.dumps(xbox)
@@ -109,6 +122,12 @@ class PublishStreamingTest(unittest.TestCase):
         self.assertNotIn("Xbox (1)", xbox_blob)
         self.assertIn('"2"', xbox_blob)
         self.assertIn("WakeUp", commands(xbox))
+        self.assertEqual(turn_off_targets(xbox), ["script.watch_bluray"])
+        self.assertEqual(turn_off_targets(scripts["watch_bluray"]), ["script.play_xbox"])
+        self.assertEqual(
+            turn_off_targets(scripts["theater_shutdown"]),
+            ["script.watch_bluray", "script.play_xbox"],
+        )
         self.assertEqual(
             self.pub.activity_options(scripts),
             ["Idle", "Watch Blu-Ray", "Play Xbox"],
@@ -141,8 +160,14 @@ class PublishStreamingTest(unittest.TestCase):
         for sid in ("play_xbox", "watch_bluray", "theater_shutdown"):
             self.assertIn("suspend", commands(scripts[sid]))
             self.assertIn("remote.apple_tv", entity_ids(scripts[sid]))
-        self.assertIn("WakeUp", commands(scripts["play_xbox"]))
-        self.assertNotIn("unavailable until", json.dumps(scripts["play_xbox"]))
+        self.assertEqual(turn_off_targets(scripts["watch_bluray"]), ["script.watch_streaming", "script.play_xbox"])
+        self.assertEqual(turn_off_targets(streaming), ["script.watch_bluray", "script.play_xbox"])
+        self.assertEqual(turn_off_targets(scripts["play_xbox"]), ["script.watch_bluray", "script.watch_streaming"])
+        self.assertEqual(
+            turn_off_targets(scripts["theater_shutdown"]),
+            ["script.watch_bluray", "script.watch_streaming", "script.play_xbox"],
+        )
+        self.assertEqual(turn_off_targets(self.pub.header("Idle", self.pub.stream_profile(self.stream_profile()))), [])
         self.assertEqual(
             self.pub.activity_options(scripts),
             ["Idle", "Watch Blu-Ray", "Play Xbox", "Watch Streaming"],
@@ -163,12 +188,11 @@ class PublishStreamingTest(unittest.TestCase):
         scripts = self.by_id(self.stream_profile(streamInput="Apple TV (4)", streamLogical="4"))
         streaming = json.dumps(scripts["watch_streaming"])
         self.assertIn("Apple TV (4)", streaming)
-        self.assertIn("Apple TV (4)/MEMA", streaming)
+        self.assertIn("expected Apple TV (4).", streaming)
         xbox = json.dumps(scripts["play_xbox"])
         self.assertIn("Xbox (2)", xbox)
         self.assertNotIn("Xbox (1)", xbox)
         self.assertNotIn("Apple TV (4)", xbox)
-        self.assertNotIn("unavailable until", xbox)
 
     def test_blank_or_missing_stream_field_omits_the_script(self):
         for key in ("streamInput", "streamLogical", "appletv", "appletvRemote"):
@@ -182,10 +206,158 @@ class PublishStreamingTest(unittest.TestCase):
         self.assertIsNone(self.pub.stream_profile({}))
         self.assertEqual(self.ha.calls, [])
 
+    def test_jvc_waits_fail_with_activity_reason_and_conditional_hdmi_waits(self):
+        steps = self.pub.ensure_jvc_on("Watch Blu-Ray")
+        self.assertIn("jvc_power_at_start", steps[0]["variables"])
+        cooling_at = next(i for i, s in enumerate(steps) if s.get("alias") == "Wait JVC cooling to finish")
+        self.assertIs(steps[cooling_at]["continue_on_timeout"], True)
+        self.assertEqual(steps[cooling_at]["timeout"], "00:05:00")
+        cooling_msg = "Watch Blu-Ray failed: JVC is still cooling after 5 minutes."
+        self.assertEqual(steps[cooling_at + 1]["then"][-1], {"stop": cooling_msg, "error": True})
+
+        warming_at = next(i for i, s in enumerate(steps) if s.get("alias") == "Wait JVC warming or on")
+        self.assertIs(steps[warming_at]["continue_on_timeout"], True)
+        self.assertEqual(steps[warming_at]["timeout"], "00:01:00")
+        warming_msg = (
+            "Watch Blu-Ray failed: JVC is {{ states('sensor.jvc_projector_power_state') }}, "
+            "expected warming or on."
+        )
+        self.assertEqual(steps[warming_at + 1]["then"][-1], {"stop": warming_msg, "error": True})
+
+        hdmi_at = next(i for i, s in enumerate(steps) if s.get("alias") == "Projector HDMI active")
+        self.assertEqual(hdmi_at, warming_at + 2)
+        self.assertEqual(steps[hdmi_at]["then"][0]["delay"], {"seconds": 10})
+
+        chain = json.dumps(self.pub.power_on_chain("Watch Blu-Ray", "Blu-ray (3)", "3"))
+        for alias, condition in {
+            "Projector HDMI active": "jvc_power_at_start not in ['on', 'warming']",
+            "Lumagen HDMI active": "lumagen_power_at_start != 'on'",
+            "Onkyo settle": "onkyo_state_at_start not in ['on', 'playing', 'paused', 'idle']",
+        }.items():
+            self.assertIn('"alias": "' + alias + '"', chain)
+            self.assertIn(condition, chain)
+        self.assertIn('{"seconds": 10}', chain)
+        self.assertIn('{"seconds": 5}', chain)
+        self.assertIn('{"seconds": 3}', chain)
+        self.assertNotIn("Lumagen boot settle", chain)
+
+    def test_lumagen_fast_fail_and_per_device_route_failures(self):
+        lumagen_steps = self.pub.ensure_lumagen_on()
+        lumagen = json.dumps(lumagen_steps)
+        self.assertEqual(lumagen.count('"action": "switch.turn_on"'), 1)
+        self.assertNotIn("reload_config_entry", lumagen)
+        self.assertIn('"timeout": "00:02:00"', lumagen)
+        self.assertEqual(sum(self.pub.LUMAGEN_ACTIVITY_FAIL in json.dumps(s) for s in lumagen_steps), 2)
+        self.assertLessEqual(len(self.pub.LUMAGEN_ACTIVITY_FAIL), 255)
+
+        chain_steps = self.pub.power_on_chain("Watch Blu-Ray", "Blu-ray (3)", "3")
+        shutdown_wait_at = next(i for i, s in enumerate(chain_steps) if s.get("alias") == "Wait shutdown to finish")
+        early_guard_at = next(i for i, s in enumerate(chain_steps) if self.pub.LUMAGEN_NOT_READY in json.dumps(s))
+        jvc_on_at = next(i for i, s in enumerate(chain_steps) if s.get("alias") == "JVC on if needed")
+        self.assertLess(shutdown_wait_at, early_guard_at)
+        self.assertLess(early_guard_at, jvc_on_at)
+
+        lumagen_fail = next(
+            i for i, s in enumerate(chain_steps)
+            if "not is_state('" + self.pub.LUMAGEN_POWER + "', 'on')" in json.dumps(s)
+        )
+        onkyo_settle = next(i for i, s in enumerate(chain_steps) if s.get("alias") == "Onkyo settle")
+        self.assertLess(lumagen_fail, onkyo_settle)
+
+        scripts = self.by_id(self.stream_profile())
+        for sid, expected_input, source_hint in (
+            ("watch_bluray", "Blu-ray (3)", "disc player is {{ states('media_player.panasonic_bluray') }}"),
+            ("watch_streaming", "Xbox (1)", "Apple TV is {{ states('media_player.apple_tv') }}"),
+            ("play_xbox", "Xbox (2)", "Xbox is {{ states('media_player.xbox') }}"),
+        ):
+            seq = scripts[sid]["sequence"]
+            blob = json.dumps(seq)
+            self.assertIn("Lumagen input is {{ states('select.lumagen_radiancepro_input') }}, expected " + expected_input + ".", blob)
+            self.assertIn("Lumagen memory is {{ states('select.lumagen_radiancepro_memory') }}, expected MEMA.", blob)
+            self.assertIn("JVC input is {{ states('select.jvc_projector_input') }}, expected hdmi1.", blob)
+            self.assertIn("Onkyo source is {{ state_attr('media_player.tx_rz800', 'source') }}, expected GAME.", blob)
+            self.assertIn(source_hint, blob)
+            set_at = next(i for i, s in enumerate(seq) if s.get("action") == "input_select.set_options")
+            sel_at = next(i for i, s in enumerate(seq) if s.get("action") == "input_select.select_option")
+            dismiss_at = next(
+                i for i, s in enumerate(seq)
+                if s.get("action") == "persistent_notification.dismiss"
+                and s.get("data", {}).get("notification_id") == "theater_activity"
+            )
+            jvc_step = next(i for i, s in enumerate(seq) if s.get("alias") == "JVC on if needed")
+            self.assertLess(set_at, sel_at)
+            self.assertLess(sel_at, dismiss_at)
+            self.assertLess(dismiss_at, jvc_step)
+
+    def test_shutdown_guards_lumagen_and_post_shutdown_fail_if(self):
+        scripts = self.by_id(self.stream_profile())
+        seq = scripts["theater_shutdown"]["sequence"]
+        idle_at = next(
+            i for i, s in enumerate(seq)
+            if s.get("action") == "input_select.select_option"
+            and s.get("data", {}).get("option") == "Idle"
+        )
+        dismiss_at = next(
+            i for i, s in enumerate(seq)
+            if s.get("action") == "persistent_notification.dismiss"
+            and s.get("data", {}).get("notification_id") == "theater_activity"
+        )
+        lumagen_off_at = next(i for i, s in enumerate(seq) if s.get("alias") == "Lumagen off unless off")
+        self.assertLess(idle_at, dismiss_at)
+        self.assertLess(dismiss_at, lumagen_off_at)
+        lumagen_off = seq[lumagen_off_at]
+        self.assertIn("not is_state('switch.lumagen_radiancepro_power', 'off')", json.dumps(lumagen_off["if"]))
+        self.assertEqual(lumagen_off["then"][0]["action"], "switch.turn_off")
+        self.assertEqual(lumagen_off["then"][1]["timeout"], "00:00:30")
+        self.assertIn("is_state('switch.lumagen_radiancepro_power', 'off')", lumagen_off["then"][1]["wait_template"])
+        self.assertNotIn("reload_config_entry", json.dumps(seq))
+
+        stops = [
+            s.get("then", [{}])[-1].get("stop")
+            for s in seq
+            if isinstance(s, dict) and s.get("then")
+        ]
+        for msg in (
+            self.pub.ONKYO_SHUTDOWN_FAIL,
+            self.pub.JVC_SHUTDOWN_FAIL,
+            self.pub.LUMAGEN_SHUTDOWN_STAYED_ON,
+            self.pub.LUMAGEN_SHUTDOWN_LINK_LOST,
+        ):
+            self.assertIn(msg, stops)
+            self.assertLessEqual(len(msg), 255)
+        self.assertIn("serial bridge", self.pub.LUMAGEN_SHUTDOWN_LINK_LOST.lower())
+        self.assertNotIn("usr", self.pub.LUMAGEN_SHUTDOWN_LINK_LOST.lower())
+        jvc_at = next(i for i, s in enumerate(seq) if s.get("alias") == "JVC off if on")
+        stayed_on_at = next(
+            i for i, s in enumerate(seq)
+            if isinstance(s, dict) and s.get("then", [{}])[-1] == {"stop": self.pub.LUMAGEN_SHUTDOWN_STAYED_ON, "error": True}
+        )
+        self.assertLess(jvc_at, stayed_on_at)
+
+    def test_lumagen_silent_automation_helper(self):
+        cfg = self.pub.lumagen_silent_automation("mobile_app_phone")
+        blob = json.dumps(cfg)
+        self.assertEqual(cfg["mode"], "restart")
+        self.assertEqual(cfg["triggers"][0]["for"], "00:15:00")
+        self.assertEqual(cfg["triggers"][0]["value_template"], self.pub.LUMAGEN_NOT_READY)
+        self.assertEqual(cfg["triggers"][1]["to"], ["on", "off"])
+        self.assertEqual(cfg["triggers"][2], {"platform": "homeassistant", "event": "start", "id": "started"})
+        self.assertIn("notify.mobile_app_phone", blob)
+        self.assertIn("persistent_notification.dismiss", blob)
+        self.assertIn("serial bridge", self.pub.LUMAGEN_SILENT_MESSAGE.lower())
+        self.assertNotIn("usr", self.pub.LUMAGEN_SILENT_MESSAGE.lower())
+        bare = json.dumps(self.pub.lumagen_silent_automation(""))
+        self.assertNotIn("notify.", bare)
+        self.assertIn("persistent_notification.create", bare)
+
     def test_disk_profile_publishes_streaming_without_calling_ha(self):
         scripts = dict(self.pub.published_scripts())
         self.assertIn("watch_streaming", scripts)
-        self.assertEqual(scripts["watch_streaming"]["sequence"][1]["data"]["option"], "Watch Streaming")
+        sel = next(
+            step for step in scripts["watch_streaming"]["sequence"]
+            if step.get("action") == "input_select.select_option"
+        )
+        self.assertEqual(sel["data"]["option"], "Watch Streaming")
         seen = []
         self.pub.put_script = lambda sid, cfg: seen.append(sid)
         self.assertEqual(self.pub.main(), 0)

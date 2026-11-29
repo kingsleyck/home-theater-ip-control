@@ -115,7 +115,7 @@ describe("theater PWA buttons", () => {
     assert.equal(ctx.document.getElementById("shutdown-confirm-title").textContent, "Shut down the theater?");
     assert.equal(
       ctx.document.getElementById("shutdown-confirm-hint").textContent,
-      "This turns off the projector, Lumagen, receiver, and disc player.",
+      "This turns off the projector, Lumagen, receiver, disc player, Xbox, and Apple TV.",
     );
   });
 
@@ -132,7 +132,7 @@ describe("theater PWA buttons", () => {
     assert.equal(ctx.document.getElementById("shutdown-confirm-title").textContent, "Shut down the theater?");
     assert.equal(
       ctx.document.getElementById("shutdown-confirm-hint").textContent,
-      "This turns off the projector, Lumagen, receiver, and disc player.",
+      "This turns off the projector, Lumagen, receiver, disc player, Xbox, and Apple TV.",
     );
   });
 
@@ -353,7 +353,7 @@ describe("theater PWA buttons", () => {
     const ctx = await boot();
     const reconnect = ctx.document.getElementById("reconnect");
     assert.equal(reconnect.hidden, true);
-    assert.equal(reconnect.textContent, "Offline");
+    assert.equal(reconnect.textContent, "Live");
     const before = ctx.FakeWebSocket.instances.length;
     ctx.FakeWebSocket.instances[0].close();
     await new Promise((resolve) => setTimeout(resolve, 30));
